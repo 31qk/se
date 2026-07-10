@@ -53,7 +53,12 @@ or from a bash shell (Git Bash / MSYS):
 ./se.exe
 ```
 
-Both compile every `.cpp` under `src/` and link `opengl32`, `gdi32`, `user32`.
+Both compile every `.cpp` under `src/` and link `opengl32`, `gdi32`, `user32`
+(`build.sh` compiles one translation unit per core). Pass `release` to either
+script to add `-mwindows`, so double-clicking `se.exe` opens no console window.
+
+CI cross-compiles `se.exe` with MinGW-w64 on every push and uploads it as a
+workflow artifact, so a fresh binary is always available from the Actions tab.
 
 ## Controls
 
@@ -68,6 +73,7 @@ Both compile every `.cpp` under `src/` and link `opengl32`, `gdi32`, `user32`.
 | `Shift`          | Boost ×8                            |
 | `[` / `]`        | Time warp down / up                 |
 | `P`              | Pause time                          |
+| `O` / `0`        | Toggle orbit lines                  |
 | `Tab`            | Toggle mouse capture                |
 | `Esc`            | Quit                                |
 
@@ -88,15 +94,19 @@ title shows live telemetry: nearest body, altitude, speed, time warp, and FPS.
 
 Headless correctness tests (no GPU required) for the precision/simulation core —
 hierarchical floating-origin precision, Kepler orbits, noise determinism,
-blackbody colour, quaternions, and deterministic universe generation:
+blackbody colour, quaternions, gas-giant descent physics, the star octree, and
+deterministic universe generation:
 
 ```bash
-g++ -std=c++20 -O2 -Isrc tools/test_core.cpp \
-    src/scene/scenegraph.cpp src/universe/orbit.cpp src/universe/system.cpp \
-    src/universe/galaxy.cpp src/universe/star_octree.cpp src/universe/universe.cpp \
-    src/gfx/camera.cpp src/procedural/noise.cpp src/procedural/blackbody.cpp \
-    -o test_core.exe && ./test_core.exe
+./test.sh     # Linux / macOS / Git Bash — builds and runs test_core
 ```
+
+```bat
+test.bat      :: Windows (MinGW g++)
+```
+
+The whole core is platform-independent, so the tests build and run with stock
+`g++` on Linux/macOS too — CI runs them on every push.
 
 ## Project layout
 
