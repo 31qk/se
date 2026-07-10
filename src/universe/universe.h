@@ -81,7 +81,8 @@ private:
 
     SceneGraph graph_;
     std::unique_ptr<System> active_;
-    Node*  activeNode_  = nullptr;
+    Node*  galaxyNode_  = nullptr;   // anchor frame at the active galaxy's centre
+    Node*  activeNode_  = nullptr;   // active system's node (child of galaxyNode_)
     int    activeIndex_ = -1;
 
     // System enter/leave (within the active galaxy), near-symmetric.

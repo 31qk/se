@@ -24,6 +24,12 @@ double Noise::grad(int hash, double x, double y, double z){
 }
 
 double Noise::perlin(double x, double y, double z) const {
+    // The lattice repeats every 256 units, so wrap the inputs first: it leaves
+    // in-range values bit-identical and makes huge coordinates well-defined
+    // (a bare (int)floor(x) is UB once |x| exceeds 2^31).
+    x -= 256.0 * std::floor(x * (1.0 / 256.0));
+    y -= 256.0 * std::floor(y * (1.0 / 256.0));
+    z -= 256.0 * std::floor(z * (1.0 / 256.0));
     int X = (int)std::floor(x) & 255;
     int Y = (int)std::floor(y) & 255;
     int Z = (int)std::floor(z) & 255;

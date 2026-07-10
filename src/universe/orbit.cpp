@@ -19,7 +19,10 @@ double Orbit::solveEccentricAnomaly(double M, double e){
     if(M >  PI) M -= TAU;
     if(M < -PI) M += TAU;
 
-    double E = (e < 0.8) ? M : PI;          // initial guess
+    // Initial guess: E=M converges for modest e, but for e >= 0.8 Newton needs
+    // a guess on M's side of the origin — a fixed E=+PI diverges to a wrong
+    // (non-principal) root for negative M near -PI.
+    double E = (e < 0.8) ? M : (M >= 0.0 ? PI : -PI);
     for(int i = 0; i < 30; i++){            // Newton-Raphson
         double f  = E - e * std::sin(E) - M;
         double fp = 1.0 - e * std::cos(E);

@@ -1,6 +1,8 @@
 // Diagnostic: create a legacy GL context and report version/renderer + whether
 // the ARB context-creation extensions exist. Used to determine if this machine
 // has a hardware OpenGL driver.
+//
+// Build:  g++ -std=c++20 -O2 tools/diag_gl.cpp -o diag_gl.exe -lopengl32 -lgdi32 -luser32
 #include <windows.h>
 #include <GL/gl.h>
 #include <cstdio>

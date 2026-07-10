@@ -28,6 +28,7 @@ void Renderer::syncActiveGalaxy(const Universe& universe){
     // the new galaxy (or leave it empty when between galaxies). Infrequent
     // (galaxy crossings are minutes apart), so the shader/VBO rebuild is cheap.
     starfield_.destroy(); glow_.destroy(); nebula_.destroy();
+    asteroid_.invalidate();   // belt cache is keyed by star index, which is per-galaxy
     if(agi >= 0){
         const Galaxy& g = universe.galaxy();
         if(!(starfield_.init(g) && glow_.init(g) && nebula_.init(g)))
@@ -91,11 +92,13 @@ void Renderer::render(const Camera& cam, const Universe& universe, bool showOrbi
                 float sunElev = dot(up, sunDir);
                 double density = clampd(1.0 - alt / b->atmosphereHeight, 0.0, 1.0);
                 double day = clampd((double)sunElev * 3.0, 0.0, 1.0);
-                // Smooth gate: nearly full washout well inside the atmosphere,
-                // fading back in toward the top of the shell.
+                // Smooth gate: full washout well inside the atmosphere, fading
+                // back in toward the top of the shell. Full daylight must reach
+                // exactly 0: every background pass early-outs at <= 0.004, so a
+                // 0.005 floor would keep drawing the whole invisible starfield.
                 double g = clampd((density - 0.1) / 0.5, 0.0, 1.0);
                 g = g*g*(3.0 - 2.0*g);
-                starBright = (float)std::min((double)starBright, 1.0 - 0.995 * day * g);
+                starBright = (float)std::min((double)starBright, 1.0 - day * g);
             }
         }
     }
@@ -121,13 +124,6 @@ void Renderer::render(const Camera& cam, const Universe& universe, bool showOrbi
     }
 
     if(system){
-        // 2) Orbit ellipses (around each body's parent).
-        if(showOrbits) for(const auto& b : system->bodies()){
-            if(!b->parent || !b->parent->node) continue;
-            vec3 focusRel = vec3(cam.relativeTo(b->parent->node));
-            vec3 col = (b->type == Body::Type::Moon) ? vec3{0.4f,0.45f,0.5f} : vec3{0.35f,0.5f,0.7f};
-            orbit_.render(ctx, b->orbit, focusRel, col);
-        }
         // How much of the star is occluded by bodies in front of it (so the glare
         // reacts — dims — when a planet transits in front of the sun).
         float sunVis = 1.0f;
@@ -154,20 +150,42 @@ void Renderer::render(const Camera& cam, const Universe& universe, bool showOrbi
             }
         }
 
-        // 3) Bodies (a gas giant's rings draw right after it, over its depth).
-        for(const auto& b : system->bodies()){
-            dvec3 relD = cam.relativeTo(b->node);
+        // 3) Bodies, sorted far-to-near (a gas giant's rings draw right after it,
+        //    over its depth). Order matters for the blended passes: atmosphere
+        //    shells and ring translucency write no depth, so a body drawn later
+        //    but sitting farther away would overwrite the haze that should veil
+        //    it — e.g. a moon rising behind a planet's limb losing the tint.
+        drawOrder_.clear();
+        for(const auto& b : system->bodies())
+            drawOrder_.push_back({ b.get(), cam.relativeTo(b->node) });
+        std::sort(drawOrder_.begin(), drawOrder_.end(),
+                  [](const BodyDraw& a, const BodyDraw& b){
+                      return lengthSq(a.relCam) > lengthSq(b.relCam);
+                  });
+        for(const BodyDraw& d : drawOrder_){
+            const Body* b = d.body;
             if(b->type == Body::Type::Star){
-                star_.render(ctx, vec3(relD), b->radius, b->color, activeStarLum);
+                star_.render(ctx, vec3(d.relCam), b->radius, b->color, activeStarLum);
             } else {
-                planet_.render(ctx, *b, relD, bodyOrientation(*b));
+                planet_.render(ctx, *b, d.relCam, bodyOrientation(*b));
                 if(b->hasRings){
                     quat ringRot = quat::fromAxisAngle(dvec3{1,0,0}, b->axialTilt);
-                    ring_.render(ctx, *b, relD, ringRot);
+                    ring_.render(ctx, *b, d.relCam, ringRot);
                 }
             }
         }
-        // 4) Asteroid belts (after the opaque bodies so depth occludes them).
+        // 4) Orbit ellipses (around each body's parent). Drawn AFTER the bodies:
+        //    the lines write no depth, so drawn earlier a body rendered later
+        //    would overwrite even the segment passing in FRONT of it. Drawn now,
+        //    the depth test hides the segment behind a body and keeps the
+        //    segment in front visible.
+        if(showOrbits) for(const auto& b : system->bodies()){
+            if(!b->parent || !b->parent->node) continue;
+            vec3 focusRel = vec3(cam.relativeTo(b->parent->node));
+            vec3 col = (b->type == Body::Type::Moon) ? vec3{0.4f,0.45f,0.5f} : vec3{0.35f,0.5f,0.7f};
+            orbit_.render(ctx, b->orbit, focusRel, col);
+        }
+        // 5) Asteroid belts (after the opaque bodies so depth occludes them).
         if(system->star()){
             vec3 starRelCam = vec3(cam.relativeTo(system->star()->node));
             asteroid_.render(ctx, system, skipStarIndex, starRelCam, simTime,

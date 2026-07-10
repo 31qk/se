@@ -58,7 +58,7 @@ float fbm1(float x){ float s=0.0, a=0.5, n=0.0;
 void main(){
     float t = v_t;
     // Soft fade at the inner and outer edges.
-    float edge = smoothstep(0.0, 0.04, t) * smoothstep(1.0, 0.92, t);
+    float edge = smoothstep(0.0, 0.04, t) * (1.0 - smoothstep(0.92, 1.0, t));
     // Fine ringlets + broader density structure.
     float fine = 0.5 + 0.5 * sin((t + 0.13) * 230.0 + u_seed * 6.2831);
     fine = mix(0.55, 1.0, fine);

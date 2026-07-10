@@ -126,7 +126,7 @@ vec3 lensflare(vec2 uv, vec2 pos){
     float f0 = 1.0 / (d0 * 18.0 + 1.0);
     f0 = f0 + f0 * (sin(noise1(sin(ang*2.0 + pos.x)*4.0 - cos(ang*3.0 + pos.y)) * 16.0) * 0.1
                     + dist * 0.1 + 0.55);
-    f0 *= smoothstep(1.0, 0.05, d0);
+    f0 *= 1.0 - smoothstep(0.05, 1.0, d0);
 
     // chromatically-split ghosts along the optical axis (R/G/B at slight offsets)
     float f2  = max(1.0/(1.0 + 32.0*pow(length(uvd + 0.80*pos), 2.0)), 0.0) * 0.25;
@@ -200,7 +200,15 @@ void StarRenderer::render(const RenderContext& ctx, const vec3& relPos, double r
         glEnable(GL_DEPTH_TEST);
         glDisable(GL_CULL_FACE);
         bool blend = sphereAlpha < 0.999f;
-        if(blend){ glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); }
+        // While translucent the disc must not write depth: it sits in front of
+        // the star centre, so its depth would z-kill the glow point behind it
+        // and the sun would visibly dim exactly during the disc's fade-in. Once
+        // opaque it writes depth again (the glow is fully covered by then, and
+        // bodies behind the sun must be occluded by the disc).
+        if(blend){
+            glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glDepthMask(GL_FALSE);
+        }
         sphereProg_.use();
         sphereProg_.set("u_viewProj", ctx.viewProj);
         sphereProg_.set("u_relPos", relPos);
@@ -209,7 +217,7 @@ void StarRenderer::render(const RenderContext& ctx, const vec3& relPos, double r
         sphereProg_.set("u_color", color);
         sphereProg_.set("u_alpha", sphereAlpha);
         sphere_.draw();
-        if(blend) glDisable(GL_BLEND);
+        if(blend){ glDisable(GL_BLEND); glDepthMask(GL_TRUE); }
     }
 
     // Glow point (identical to a starfield star at this distance/luminosity).

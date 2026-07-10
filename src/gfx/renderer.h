@@ -61,6 +61,10 @@ private:
     Reticle              reticle_;
     int w_ = 1280, h_ = 720;
     int lastActiveGalaxy_ = -2;   // -2 = nothing built yet; resync on first frame
+
+    // Per-frame far-to-near body ordering (kept as a member to reuse capacity).
+    struct BodyDraw { const Body* body; dvec3 relCam; };
+    std::vector<BodyDraw> drawOrder_;
 };
 
 } // namespace se

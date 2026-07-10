@@ -80,6 +80,10 @@ int main(){
 
     // --- Camera: start a few AU out from a star in a spiral arm -------------
     int startStar = universe.nearestStar(dvec3{2.6e20, 0.0, 1.0e20});
+    if(startStar < 0){   // no active galaxy / empty catalogue: don't index with -1
+        std::fprintf(stderr, "No start star found (empty universe?)\n");
+        return 1;
+    }
     Camera cam;
     cam.ref = universe.graph().root();
     cam.posRelRef = universe.starPos(startStar) + dvec3{0.0, 0.3*AU, 4.0*AU};
@@ -140,6 +144,23 @@ int main(){
         GasProfile gprof{};
         GasState   gstate{};
         double ctrlDist = nearestSurf < 0 ? 1.0 : nearestSurf;
+        if(nearest && !nearest->isGasGiant){
+            // Speed must scale to the REAL local surface, not the datum sphere:
+            // terrain is displaced up to ±1.6x seaLevel about the datum, so in a
+            // canyon or over an ocean floor the datum-based distance goes
+            // negative and would clamp flight to a permanent ~2 m/s crawl.
+            quat orient = bodyOrientation(*nearest);
+            dvec3 camLocal = orient.conjugate().rotate(cam.posRelRef);
+            double dist = length(camLocal);
+            if(dist > 1.0){
+                double surfR = surfaceRadius(*nearest, camLocal * (1.0 / dist));
+                if(nearest->waterLevel > -1.5f){
+                    double seaR = nearest->radius + (double)nearest->waterLevel * nearest->seaLevel;
+                    if(seaR > surfR) surfR = seaR;
+                }
+                ctrlDist = std::max(1.0, dist - surfR);
+            }
+        }
         if(nearest && nearest->isGasGiant){
             gprof = gasProfile(*nearest);
             quat orient = bodyOrientation(*nearest);

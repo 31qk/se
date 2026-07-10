@@ -33,11 +33,17 @@ void main(){
     vec3 rel  = a_centerR.xyz - u_camWorld;
     vec3 cv   = (u_view * vec4(rel, 1.0)).xyz;
     vec3 pv   = cv + vec3(a_corner * a_centerR.w, 0.0);
+    // Same through-fade as the nebulae: when the camera enters a glow blob, pin
+    // the billboard plane in front of the camera and fade it out as the centre
+    // passes behind, instead of letting the whole blob clip away in one frame.
+    float R = max(a_centerR.w, 1.0);
+    float through = clamp((cv.z + R) / (2.0 * R), 0.0, 1.0);
+    pv.z = min(pv.z, -0.02 * R);
     vec4 clip = u_proj * vec4(pv, 1.0);
     se_applyLogDepth(clip, u_logDepthFC);
     gl_Position = clip;
     v_uv     = a_corner;
-    v_color  = a_colSeed.rgb;
+    v_color  = a_colSeed.rgb * (1.0 - through);
     v_seed   = a_colSeed.w;
     v_params = a_params.xyz;
 }

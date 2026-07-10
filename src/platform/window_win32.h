@@ -38,6 +38,7 @@ private:
     static LRESULT CALLBACK wndProc(HWND, UINT, WPARAM, LPARAM);
     void recenterCursor();
     void setCursorHidden(bool hide);   // balanced wrapper around ShowCursor
+    void updateCursorClip();           // confine the cursor while captured+focused
 
     HWND  hwnd_  = nullptr;
     HDC   hdc_   = nullptr;

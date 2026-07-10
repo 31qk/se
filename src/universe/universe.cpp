@@ -36,13 +36,10 @@ void Universe::init(uint64_t seed, int galaxyCount, double universeRadius,
     galaxies_.clear();
     galaxies_.reserve(std::max(1, galaxyCount));
 
-    // Home galaxy: a spiral at the origin, unrotated, so the start experience is
-    // unchanged and the camera begins inside it. It keeps the ORIGINAL
-    // pre-multi-galaxy seed (the base `seed`) and the original 200k star count,
-    // so the starting catalogue — and therefore the start star and its planetary
-    // system — is byte-for-byte identical to before the galaxy field existed.
-    // (The start system is fully determined by this catalogue; the larger
-    // starsPerGalaxy only applies to the other galaxies.)
+    // Home galaxy: a spiral at the origin, unrotated, so the camera begins
+    // inside it. It uses the base `seed` and a fixed 200k star count; the start
+    // star and its planetary system are fully determined by this catalogue
+    // (the larger starsPerGalaxy only applies to the other galaxies).
     const int kHomeStars = 200000;
     galaxies_.push_back(GalaxyInfo{ dvec3{0,0,0}, quat{0,0,0,1},
                                     GalaxyType::Spiral, galaxyRadius,
@@ -110,17 +107,29 @@ void Universe::activateGalaxy(int index){
     const GalaxyInfo& g = galaxies_[index];
     galaxy_.generate(g.seed, g.type, g.orientation, g.starCount, g.radius);
     activeGalaxy_ = index;
+    // Anchor frame at the galaxy centre. Everything inside the galaxy (the
+    // camera between systems, active-system nodes) hangs off this node, so
+    // their offsets stay galaxy-scale. Without it, a camera in a galaxy ~1e24 m
+    // from the origin holds a root-relative position whose f64 resolution is
+    // ~1e8 m — movement below ~100x lightspeed would not change the position
+    // at all and flight would freeze.
+    galaxyNode_ = graph_.createNode("Galaxy", graph_.root(), g.center);
 }
 
 void Universe::deactivateGalaxy(Camera& cam){
     if(active_) deactivate(cam);     // tear the active system down first (rebases cam)
+    cam.rebaseTo(graph_.root());     // leave the galaxy frame before it is freed
+    if(galaxyNode_) graph_.destroyNode(galaxyNode_);
+    galaxyNode_   = nullptr;
     activeGalaxy_ = -1;
     galaxy_ = Galaxy{};              // free the ~200k-star catalogue
 }
 
 void Universe::activate(int index){
     const GalaxyStar& s = galaxy_.stars()[index];
-    activeNode_  = graph_.createNode("System", graph_.root(), starPos(index));  // universe frame
+    // Child of the galaxy anchor: the star offset is galaxy-local (<= ~1e21 m),
+    // so the system's placement keeps full precision anywhere in the universe.
+    activeNode_  = graph_.createNode("System", galaxyNode_, s.pos);
     active_      = std::make_unique<System>();
     active_->generate(s.seed, graph_, activeNode_);
     // The system's star IS this catalog star: adopt its colour so the emissive
@@ -130,9 +139,10 @@ void Universe::activate(int index){
 }
 
 void Universe::deactivate(Camera& cam){
-    // Camera may be parented inside the system; move it to the root frame first
-    // (preserving world position) before the subtree is freed.
-    cam.rebaseTo(graph_.root());
+    // Camera may be parented inside the system; move it out (preserving world
+    // position) before the subtree is freed. The galaxy anchor keeps the
+    // camera's coordinates galaxy-scale rather than universe-scale.
+    cam.rebaseTo(galaxyNode_ ? galaxyNode_ : graph_.root());
     active_.reset();
     if(activeNode_) graph_.destroyNode(activeNode_);
     activeNode_  = nullptr;
@@ -164,6 +174,12 @@ void Universe::update(Camera& cam, double t){
         if(n >= 0 && length(starPos(n) - camWorld) < activateR_)
             activate(n);
     }
+
+    // Inside a galaxy but outside any system, anchor the camera to the galaxy
+    // frame so its coordinates stay galaxy-scale (see activateGalaxy). Inside a
+    // system, main.cpp rebases to the nearest body instead.
+    if(activeGalaxy_ >= 0 && activeIndex_ < 0 && galaxyNode_)
+        cam.rebaseTo(galaxyNode_);
 
     if(active_) active_->update(t);
 }

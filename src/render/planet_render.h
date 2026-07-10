@@ -6,8 +6,10 @@
 #include "gfx/gl.h"
 #include "gfx/mesh.h"
 #include "gfx/render_context.h"
-#include "universe/system.h"   // Body
+#include "universe/system.h"       // Body
+#include "universe/star_octree.h"  // Frustum
 #include "core/math.h"
+#include <unordered_map>
 
 namespace se {
 
@@ -39,6 +41,17 @@ private:
     int     gridN_    = 16;
     int     maxDepth_ = 12;
     int     chunkBudget_ = 0;   // per-frame guard against runaway subdivision
+
+    // Frustum for chunk culling, expressed in the planet-fixed frame (the
+    // frame chunk geometry is generated in); rebuilt per body per frame.
+    Frustum chunkFrus_;
+
+    // Ocean dryness memo. The terrain height field is a pure function of the
+    // body seed and chunk coordinates, so the min/max terrain radius sampled
+    // per ocean chunk is cached across frames instead of re-running the full
+    // CPU terrain fBm stack (5 samples x ~2000 leaf chunks) every frame.
+    struct ChunkMinMax { float minR, maxR; };
+    std::unordered_map<uint64_t, ChunkMinMax> oceanMemo_;
 };
 
 } // namespace se

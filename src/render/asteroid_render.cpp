@@ -18,6 +18,7 @@ uniform float u_pointScale;
 uniform vec3  u_sunColor;
 uniform float u_brightness;
 out vec3 v_color;
+out float v_dim;
 void main(){
     float cs = cos(u_spin), sn = sin(u_spin);
     vec3 p = vec3(a_pos.x*cs - a_pos.z*sn, a_pos.y, a_pos.x*sn + a_pos.z*cs);
@@ -27,19 +28,24 @@ void main(){
     gl_Position = clip;
     float dist = max(length(relPos), 1.0);
     gl_PointSize = clamp(a_colSize.w * u_pointScale * (5.0e10 / dist), 1.0, 5.0);
-    // Dim rocky albedo, lightly tinted by the star colour; faded in daylight.
-    v_color = a_colSize.rgb * (0.45 + 0.55 * u_sunColor) * u_brightness;
+    // Dim rocky albedo, lightly tinted by the star colour.
+    v_color = a_colSize.rgb * (0.45 + 0.55 * u_sunColor);
+    v_dim   = u_brightness;
 }
 )";
 
 static const char* kFS = SE_GLSL_VERSION R"(
 in vec3 v_color;
+in float v_dim;
 out vec4 frag;
 void main(){
     vec2 d = gl_PointCoord * 2.0 - 1.0;
     float r2 = dot(d, d);
     if(r2 > 1.0) discard;
-    float a = smoothstep(1.0, 0.1, r2);
+    // The daylight fade must dim ALPHA, not colour: this pass alpha-blends, so
+    // a dimmed colour with full alpha composites rocks as BLACK dots across a
+    // bright daytime sky instead of fading them out.
+    float a = (1.0 - smoothstep(0.1, 1.0, r2)) * v_dim;
     frag = vec4(v_color, a);
 }
 )";

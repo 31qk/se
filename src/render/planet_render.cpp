@@ -1,5 +1,6 @@
 #include "render/planet_render.h"
 #include "gfx/glsl_common.h"
+#include "procedural/rng.h"   // hashSeed, for the ocean chunk memo key
 #include <vector>
 #include <cmath>
 #include <algorithm>
@@ -310,7 +311,7 @@ out vec4 frag;
 void main(){
     float r = length(v_uv);
     if(r > 1.0) discard;
-    float a = smoothstep(1.0, 0.25, r) * u_alpha;
+    float a = (1.0 - smoothstep(0.25, 1.0, r)) * u_alpha;
     frag = vec4(u_color, a);
 }
 )";
@@ -694,6 +695,26 @@ bool PlanetRenderer::init(){
     return true;
 }
 
+// Conservative planet-fixed AABB of a chunk (center + 4 corners on the sphere
+// of radius `sphereR`, padded by the chunk span, relief and skirt depth), for
+// frustum culling against a frustum expressed in the same frame.
+static void chunkAABB(const FaceBasis& F, double u0, double v0, double size,
+                      double sphereR, double pad, dvec3& bmin, dvec3& bmax){
+    const double us[5] = { u0 + size*0.5, u0, u0 + size, u0,        u0 + size };
+    const double vs[5] = { v0 + size*0.5, v0, v0,        v0 + size, v0 + size };
+    for(int i = 0; i < 5; i++){
+        dvec3 c{ F.n.x + F.ax.x*us[i] + F.ay.x*vs[i],
+                 F.n.y + F.ax.y*us[i] + F.ay.y*vs[i],
+                 F.n.z + F.ax.z*us[i] + F.ay.z*vs[i] };
+        dvec3 p = spherify(c) * sphereR;
+        if(i == 0){ bmin = bmax = p; continue; }
+        bmin.x = std::min(bmin.x, p.x); bmin.y = std::min(bmin.y, p.y); bmin.z = std::min(bmin.z, p.z);
+        bmax.x = std::max(bmax.x, p.x); bmax.y = std::max(bmax.y, p.y); bmax.z = std::max(bmax.z, p.z);
+    }
+    bmin -= dvec3{pad, pad, pad};
+    bmax += dvec3{pad, pad, pad};
+}
+
 void PlanetRenderer::emitChunk(const Body& body, const dvec3& camLocal,
                                int face, double u0, double v0, double size, int depth){
     const FaceBasis& F = FACES[face];
@@ -705,6 +726,17 @@ void PlanetRenderer::emitChunk(const Body& body, const dvec3& camLocal,
     dvec3 center = spherify(cube) * body.radius;
     double dist = length(camLocal - center);
     double chunkWorldSize = body.radius * size;     // ~ arc length of the chunk
+
+    // Frustum-cull whole subtrees: off-screen chunks (most of the planet when
+    // close to the ground) cost neither subdivision nor draws, and the chunk
+    // budget concentrates on what is actually visible. The AABB pad covers the
+    // patch curvature, the signed relief band and the skirt depth.
+    {
+        dvec3 bmin, bmax;
+        double pad = chunkWorldSize * 0.75 + body.seaLevel * 2.5 + 1.0;
+        chunkAABB(F, u0, v0, size, body.radius, pad, bmin, bmax);
+        if(chunkFrus_.classifyAABB(bmin, bmax) == Frustum::OUTSIDE) return;
+    }
 
     // Subdivide when the chunk is large relative to its distance.
     const double splitFactor = 2.5;
@@ -747,6 +779,15 @@ void PlanetRenderer::emitOceanChunk(const Body& body, const dvec3& camLocal, dou
     dvec3 cdir = spherify(cube);
     double chunkWorldSize = seaRadius * size;
 
+    // Same frustum cull as the terrain chunks (waves displace far less than
+    // terrain, but keep the generous pad — culling is only ever conservative).
+    {
+        dvec3 bmin, bmax;
+        double pad = chunkWorldSize * 0.75 + body.seaLevel * 2.5 + 1.0;
+        chunkAABB(F, u0, v0, size, seaRadius, pad, bmin, bmax);
+        if(chunkFrus_.classifyAABB(bmin, bmax) == Frustum::OUTSIDE) return;
+    }
+
     const double splitFactor = 2.5;
     if(depth < maxDepth_ && chunkWorldSize > length(camLocal - cdir*seaRadius) / splitFactor
        && chunkBudget_ > 4){
@@ -764,15 +805,35 @@ void PlanetRenderer::emitOceanChunk(const Body& body, const dvec3& camLocal, dou
     // above the sea, no part of it can hold water. Sampling corners (not just the
     // centre) keeps thin coastal water at fine LOD; the size-scaled margin keeps
     // coarse chunks (correct) while skipping small near chunks over a continent.
-    double minTerrR = surfaceRadius(body, cdir), maxTerrR = minTerrR;
-    const double corners[4][2] = {{u0,v0}, {u0+size,v0}, {u0,v0+size}, {u0+size,v0+size}};
-    for(const auto& c : corners){
-        dvec3 cc{ F.n.x + F.ax.x*c[0] + F.ay.x*c[1],
-                  F.n.y + F.ax.y*c[0] + F.ay.y*c[1],
-                  F.n.z + F.ax.z*c[0] + F.ay.z*c[1] };
-        double r = surfaceRadius(body, spherify(cc));
-        minTerrR = std::min(minTerrR, r);
-        maxTerrR = std::max(maxTerrR, r);
+    // The 5 samples are memoized across frames: the height field is a pure
+    // function of (body seed, chunk), and re-running the full CPU terrain fBm
+    // stack for ~2000 leaf chunks every frame cost ~10+ ms near a coastline.
+    double minTerrR, maxTerrR;
+    {
+        // Chunks are dyadic, so (face, depth, grid coords) identify one exactly.
+        uint64_t ui  = (uint64_t)((u0 + 1.0) / size + 0.5);
+        uint64_t vi  = (uint64_t)((v0 + 1.0) / size + 0.5);
+        uint64_t key = hashSeed(body.seed,
+                                ((uint64_t)face << 56) | ((uint64_t)(uint32_t)depth << 48),
+                                (ui << 24) | vi);
+        auto it = oceanMemo_.find(key);
+        if(it != oceanMemo_.end()){
+            minTerrR = it->second.minR;
+            maxTerrR = it->second.maxR;
+        } else {
+            minTerrR = surfaceRadius(body, cdir); maxTerrR = minTerrR;
+            const double corners[4][2] = {{u0,v0}, {u0+size,v0}, {u0,v0+size}, {u0+size,v0+size}};
+            for(const auto& c : corners){
+                dvec3 cc{ F.n.x + F.ax.x*c[0] + F.ay.x*c[1],
+                          F.n.y + F.ax.y*c[0] + F.ay.y*c[1],
+                          F.n.z + F.ax.z*c[0] + F.ay.z*c[1] };
+                double r = surfaceRadius(body, spherify(cc));
+                minTerrR = std::min(minTerrR, r);
+                maxTerrR = std::max(maxTerrR, r);
+            }
+            if(oceanMemo_.size() >= 400000) oceanMemo_.clear();   // ~10 MB cap
+            oceanMemo_.emplace(key, ChunkMinMax{ (float)minTerrR, (float)maxTerrR });
+        }
     }
     if(minTerrR > seaRadius + chunkWorldSize) return;
     chunkBudget_--;
@@ -812,11 +873,11 @@ void PlanetRenderer::render(const RenderContext& ctx, const Body& body, const dv
 
     // Distant marker: a findable dot that fades out as the real sphere resolves.
     // Drawn first so the opaque surface overwrites it at close range.
+    double dist = length(relPos);
+    double tanH = std::tan(ctx.fovY * 0.5);
+    double apparentPx = (tanH > 0.0 && dist > 0.0)
+                      ? (body.radius / dist) / tanH * (ctx.screenH * 0.5) : 0.0;
     {
-        double dist = length(relPos);
-        double tanH = std::tan(ctx.fovY * 0.5);
-        double apparentPx = (tanH > 0.0 && dist > 0.0)
-                          ? (body.radius / dist) / tanH * (ctx.screenH * 0.5) : 0.0;
         float fade = (float)clampd(1.0 - (apparentPx - 0.5) / 2.5, 0.0, 1.0);
         if(fade > 0.001){
             float msize = (float)std::max(body.radius * 1.3, dist * 0.003);
@@ -842,6 +903,16 @@ void PlanetRenderer::render(const RenderContext& ctx, const Body& body, const dv
             glDisable(GL_BLEND);
         }
     }
+
+    // A sub-pixel body is fully represented by its marker: skip the surface,
+    // ocean, cloud and atmosphere passes (a chunk-quadtree walk plus a dozen
+    // draws each, invisible at this size).
+    if(apparentPx < 0.5) return;
+
+    // Frustum for chunk culling, in the planet-fixed frame chunk geometry is
+    // generated in: clip = viewProj * (rot * pLocal + relPos), so the combined
+    // matrix is viewProj * T(relPos) * rot.
+    chunkFrus_ = Frustum::fromViewProj((ctx.viewProj * mat4::translation(relPosF) * rot).m);
 
     glEnable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);   // double-sided
@@ -932,11 +1003,24 @@ void PlanetRenderer::render(const RenderContext& ctx, const Body& body, const dv
         glDisable(GL_BLEND);
     }
 
-    // Atmosphere shell: additive single-scattering raymarch.
+    // Atmosphere shell: additive single-scattering raymarch. The fragment
+    // shader marches the FULL camera->shell path regardless of which fragment
+    // invoked it, so each covered pixel must be rasterized exactly once:
+    // drawn double-sided, the sky ring past the limb was added TWICE from
+    // outside but once from inside (a brightness pop at the shell boundary).
+    // Rasterize only the far hemisphere (with this mesh's inward winding,
+    // back-face culling keeps it), which covers the whole silhouette from
+    // outside and surrounds the camera inside. The depth test is off because
+    // the march already clamps at the planet surface analytically — this also
+    // lets the haze veil the terrain and any bodies drawn before this one
+    // (aerial perspective) instead of being z-killed behind them.
     if(body.hasAtmosphere && body.atmosphereHeight > 0.0){
         glEnable(GL_BLEND);
         glBlendFunc(GL_ONE, GL_ONE);   // additive in-scatter
         glDepthMask(GL_FALSE);
+        glDisable(GL_DEPTH_TEST);
+        glEnable(GL_CULL_FACE);
+        glCullFace(GL_BACK);
 
         // Rayleigh coefficients. The wavelength ratio (red<green<blue) must stay
         // mostly intact for a believable blue sky + warm horizon, so the per-
@@ -964,6 +1048,8 @@ void PlanetRenderer::render(const RenderContext& ctx, const Body& body, const dv
         atmoProg_.set("u_betaM", 0.12f);
         atmoProg_.set("u_intensity", 26.0f);
         atmoSphere_.draw();
+        glDisable(GL_CULL_FACE);
+        glEnable(GL_DEPTH_TEST);
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
     }

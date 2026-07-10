@@ -293,16 +293,22 @@ void System::generate(uint64_t seed, SceneGraph& graph, Node* systemNode){
         if(bestI >= 0 && bestRatio > 1.6 && br.next() < 0.75){
             double inner = orbitRadii[bestI]     * 1.22;
             double outer = orbitRadii[bestI + 1] * 0.80;
-            if(outer > inner * 1.08)
-                addBelt(inner, outer, br.rangeI(1800, 4800),
-                        std::sqrt(inner * outer) * br.range(0.012, 0.030));
+            if(outer > inner * 1.08){
+                // RNG draws in named locals: the order of evaluation of function
+                // ARGUMENTS is compiler-defined, and "same seed -> same cosmos"
+                // must hold across compilers.
+                int    count   = br.rangeI(1800, 4800);
+                double vspread = std::sqrt(inner * outer) * br.range(0.012, 0.030);
+                addBelt(inner, outer, count, vspread);
+            }
         }
     }
     if(!orbitRadii.empty() && br.next() < 0.55){
-        double inner = orbitRadii.back() * br.range(1.35, 1.70);
-        double outer = inner * br.range(1.50, 2.40);
-        addBelt(inner, outer, br.rangeI(1500, 3600),
-                std::sqrt(inner * outer) * br.range(0.020, 0.050));
+        double inner   = orbitRadii.back() * br.range(1.35, 1.70);
+        double outer   = inner * br.range(1.50, 2.40);
+        int    count   = br.rangeI(1500, 3600);
+        double vspread = std::sqrt(inner * outer) * br.range(0.020, 0.050);
+        addBelt(inner, outer, count, vspread);
     }
 }
 

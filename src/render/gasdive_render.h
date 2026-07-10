@@ -48,6 +48,8 @@ public:
 private:
     Program prog_;
     GLuint  vao_ = 0, vbo_ = 0;
+    float   windPhase_ = 0.0f;   // accumulated wind drift (m): integral of windSpeed dt
+    float   lastTime_  = -1.0f;  // previous ctx.time, to integrate the phase
 };
 
 } // namespace se

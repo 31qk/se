@@ -42,7 +42,8 @@ void main(){
     }
     vec3 rel = a_centerR.xyz - u_camWorld;
     vec3 cv  = (u_view * vec4(rel, 1.0)).xyz;
-    float distZ = max(-cv.z, 1.0);
+    float distZ = max(-cv.z, 1.0);        // forward distance: for screen-size math
+    float distR = max(length(cv), 1.0);   // radial distance: for the far fade
     float fa    = max(u_proj[0][0], 1e-6);
     // Brightness model: nearby galaxies are bright (size-based gradient), with a
     // floor so any galaxy WITHIN the visible range stays clearly readable (not a
@@ -55,7 +56,10 @@ void main(){
     // Far cutoff fades out the really distant galaxies. The band is passed in so it
     // can be pulled MUCH closer while inside a galaxy/system (declutters the sky and
     // lets the host galaxy dominate), and opened back up in intergalactic space.
-    float farCut  = 1.0 - smoothstep(u_farStart, u_farEnd, distZ);
+    // Keyed on RADIAL distance: forward distance would vary with view direction,
+    // making galaxies brighten toward the screen edges and pulse as the camera turns
+    // (it must also match the CPU cull, which is radial).
+    float farCut  = 1.0 - smoothstep(u_farStart, u_farEnd, distR);
     v_dim = vis * farCut;
     // Beacon size floor: the galaxies that ARE still visible never collapse below
     // a couple of pixels (avoids sub-pixel flicker), but it no longer forces the
@@ -118,8 +122,8 @@ void main(){
         col = v_color;
     } else if(type == 3){                                // irregular: noisy clumps
         float n = fbm2(vec2(a,b)*3.2 + v_seed*0.7);
-        float lumpy = smoothstep(1.0,0.0,r) * (0.25 + 1.1*n);
-        float smoothd = smoothstep(1.0,0.0,r) * 0.7;
+        float lumpy = (1.0 - smoothstep(0.0,1.0,r)) * (0.25 + 1.1*n);
+        float smoothd = (1.0 - smoothstep(0.0,1.0,r)) * 0.7;
         bright = mix(smoothd, lumpy, detail) + core*0.4;
         col = v_color;
     } else if(type == 4){                                // lenticular: bulge + smooth disk
@@ -130,11 +134,11 @@ void main(){
         float wind  = (type==1) ? 2.2 : 5.2;
         float phase = ang*armN - wind*log(r + 0.06);
         float arm   = pow(0.5 + 0.5*cos(phase), 4.0);
-        float diskF = smoothstep(1.0,0.0,r) * smoothstep(0.03,0.18,r);
+        float diskF = (1.0 - smoothstep(0.0,1.0,r)) * smoothstep(0.03,0.18,r);
         float armB  = mix(diskF*0.5, arm*diskF*0.95, detail);   // smooth far, arms near
         bright = core*1.2 + armB;
         if(type == 1){                                   // barred: bar across the centre
-            float bar = exp(-abs(b)*7.0) * smoothstep(0.55,0.0,abs(a)) * smoothstep(0.6,0.0,r) * 0.7;
+            float bar = exp(-abs(b)*7.0) * (1.0 - smoothstep(0.0,0.55,abs(a))) * (1.0 - smoothstep(0.0,0.6,r)) * 0.7;
             bright += bar;
         }
         col = mix(v_color, warm, core/(core + armB + 1e-3));
@@ -255,6 +259,11 @@ void GalaxySpriteRenderer::render(const RenderContext& ctx, const dvec3& camWorl
 
     glBindVertexArray(vao_);
     glBindBuffer(GL_ARRAY_BUFFER, vboInst_);
+    // Orphan the previous frame's storage first: the GPU may still be reading it,
+    // and overwriting in place would stall the CPU on that draw. With a fresh
+    // allocation the driver recycles buffers without a sync point.
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)capacity_ * 16 * sizeof(float)),
+                 nullptr, GL_STREAM_DRAW);
     glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)(upload_.size()*sizeof(float)), upload_.data());
 
     prog_.use();

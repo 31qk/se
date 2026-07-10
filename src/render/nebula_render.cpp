@@ -25,11 +25,18 @@ void main(){
     vec3 rel  = a_centerR.xyz - u_camWorld;
     vec3 cv   = (u_view * vec4(rel, 1.0)).xyz;          // centre in view space
     vec3 pv   = cv + vec3(a_corner * a_centerR.w, 0.0); // billboard in view space
+    // Flying through a cloud: once the centre passes behind the camera the whole
+    // billboard would clip away in one frame. Pin the plane just in front of the
+    // camera (it then fills the view like the fog it represents) and fade it out
+    // as the camera passes through, so entry/exit is smooth instead of a pop.
+    float R = max(a_centerR.w, 1.0);
+    float through = clamp((cv.z + R) / (2.0 * R), 0.0, 1.0);   // 0 in front .. 1 fully behind
+    pv.z = min(pv.z, -0.02 * R);
     vec4 clip = u_proj * vec4(pv, 1.0);
     se_applyLogDepth(clip, u_logDepthFC);
     gl_Position = clip;
     v_uv    = a_corner;
-    v_color = a_colorSeed.rgb;
+    v_color = a_colorSeed.rgb * (1.0 - through);
     v_seed  = a_colorSeed.w;
 }
 )";
@@ -55,7 +62,7 @@ float fbm2(vec2 p){
 void main(){
     float r = length(v_uv);
     if(r > 1.0) discard;
-    float fall = smoothstep(1.0, 0.0, r);
+    float fall = 1.0 - smoothstep(0.0, 1.0, r);
     fall *= fall;                                   // soft, concentrated core
     vec2  q = v_uv * 2.3 + vec2(v_seed * 0.137, v_seed * 0.071);
     float n     = fbm2(q * 1.5);

@@ -31,7 +31,10 @@ void main(){ frag = vec4(u_color, 0.45); }
 
 bool OrbitRenderer::init(){
     if(!prog_.build(kVS, kFS)) return false;
-    circle_ = makeCircleLine(256);
+    // Chord sagitta is a*(1-cos(pi/N)): at 256 segments a 1 AU orbit's drawn
+    // line passes ~11,000 km (≈ 2 Earth radii) from the planet it belongs to.
+    // 1024 brings that under 700 km; line rendering cost is negligible.
+    circle_ = makeCircleLine(1024);
     return true;
 }
 

@@ -26,6 +26,7 @@ uniform float u_opacity;
 uniform float u_lightning;
 uniform float u_cloudiness;
 uniform float u_windSpeed;
+uniform float u_windPhase;   // integral of windSpeed dt (m) — see render()
 uniform float u_precip;
 uniform float u_diamond;
 uniform float u_time;
@@ -81,13 +82,13 @@ float precip(vec3 ray, vec3 moveDir, float t, float diamond){
         float LONG = 22.0 + float(k)*14.0;            // streak length grows with distance
         float THIN = 6.0;                              // streak width (m)
         vec3  W  = u_camPos + ray*D;                   // world point (rel. to centre)
-        float sM = dot(W, moveDir) - t*u_windSpeed;    // along motion, scrolled at wind speed
+        float sM = dot(W, moveDir) - u_windPhase;      // along motion, scrolled at wind speed
         vec3  cp = vec3(sM/LONG, dot(W,t1)/THIN, dot(W,t2)/THIN);
         ivec3 cell = ivec3(floor(cp));
         float rnd = ih(cell + ivec3(13*k, 5*k, 7*k));
         if(rnd > 0.72){
             vec3 g = fract(cp) - 0.5;
-            float streak = exp(-11.0*(g.y*g.y + g.z*g.z)) * smoothstep(0.5, 0.04, abs(g.x));
+            float streak = exp(-11.0*(g.y*g.y + g.z*g.z)) * (1.0 - smoothstep(0.04, 0.5, abs(g.x)));
             float tw = mix(0.95, 0.2 + 0.8*max(0.0, sin(t*30.0 + rnd*64.0)), diamond);
             acc += streak * tw;
         }
@@ -106,7 +107,10 @@ void main(){
     // different rays hit different world points (clouds fill the view), and moving
     // the camera shifts every sample — TRUE parallax on all axes, plus the field
     // drifts with the zonal wind at its real speed.
-    vec3 wind = u_windDir * (u_time * u_windSpeed / CLOUD_SCALE);
+    // Drift by the INTEGRAL of wind speed (u_windPhase), not t*windSpeed: the
+    // speed varies with depth, and multiplying a large t by a changing speed
+    // teleports the whole cloud field hundreds of metres between frames.
+    vec3 wind = u_windDir * (u_windPhase / CLOUD_SCALE);
     vec3 org  = u_camPos / CLOUD_SCALE + wind;
     float c1 = dfbm(org + ray*(2600.0/CLOUD_SCALE), 5);
     float c2 = dfbm(org*1.7 + ray*(7000.0/CLOUD_SCALE) + 31.0, 4);
@@ -171,7 +175,7 @@ void main(){
                 float core = exp(-abs(q.x - path)*180.0);                       // thin
                 float br   = exp(-abs(q.x - path - 0.035 - 0.06*sin(yy*40.0))*230.0)*0.5
                            * smoothstep(0.0, 0.10, yy);                         // one fork
-                float arc  = (core + br) * smoothstep(0.26, 0.16, abs(yy)) * bstr;
+                float arc  = (core + br) * (1.0 - smoothstep(0.16, 0.26, abs(yy))) * bstr;
                 arc *= (1.0 - 0.7*dens);                  // occluded by clouds in front
                 col += vec3(0.85,0.90,1.05) * arc * 2.2;
                 col += vec3(0.80,0.86,1.0) * bstr * pow(max(c,0.0),12.0) * (0.3+dens)*0.7; // halo
@@ -189,7 +193,7 @@ void main(){
     }
 
     // Vignette: the walls close in.
-    float vig = smoothstep(1.75, 0.2, length(v_uv));
+    float vig = 1.0 - smoothstep(0.2, 1.75, length(v_uv));
     col *= mix(0.5, 1.0, vig);
 
     float a = clamp(max(u_opacity, u_glow*0.5 + flashA*0.9), 0.0, 1.0);
@@ -234,6 +238,13 @@ void GasDiveRenderer::render(const RenderContext& ctx, const GasDiveParams& p){
     prog_.set("u_precip",    p.precip);
     prog_.set("u_diamond",   p.diamond);
     prog_.set("u_time",      ctx.time);
+    // Integrate the wind drift so a depth-varying wind speed advances the
+    // phase smoothly (ctx.time wraps every 10000 s; treat a backward step as
+    // a fresh start rather than a huge negative dt).
+    if(lastTime_ < 0.0f || ctx.time < lastTime_) lastTime_ = ctx.time;
+    windPhase_ += (ctx.time - lastTime_) * p.windSpeed;
+    lastTime_ = ctx.time;
+    prog_.set("u_windPhase", windPhase_);
     prog_.set("u_tanHalf",   p.tanHalf);
     prog_.set("u_aspect",    p.aspect);
     glBindVertexArray(vao_);

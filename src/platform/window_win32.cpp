@@ -41,9 +41,17 @@ static bool bootstrapWGL(HINSTANCE inst){
     HGLRC rc = wglCreateContext(dc);
     wglMakeCurrent(dc, rc);
 
-    wglChoosePixelFormatARB    = (PFNWGLCHOOSEPIXELFORMATARBPROC)   wglGetProcAddress("wglChoosePixelFormatARB");
-    wglCreateContextAttribsARB = (PFNWGLCREATECONTEXTATTRIBSARBPROC)wglGetProcAddress("wglCreateContextAttribsARB");
-    wglSwapIntervalEXT         = (PFNWGLSWAPINTERVALEXTPROC)        wglGetProcAddress("wglSwapIntervalEXT");
+    // Same sentinel handling as gl_loader: some drivers return 1/2/3/-1 (not
+    // just null) for unsupported entry points, and those would pass a plain
+    // null check only to crash when called.
+    auto getWGL = [](const char* name) -> void* {
+        void* p = (void*)wglGetProcAddress(name);
+        intptr_t ip = (intptr_t)p;
+        return (ip == 0 || ip == 1 || ip == 2 || ip == 3 || ip == -1) ? nullptr : p;
+    };
+    wglChoosePixelFormatARB    = (PFNWGLCHOOSEPIXELFORMATARBPROC)   getWGL("wglChoosePixelFormatARB");
+    wglCreateContextAttribsARB = (PFNWGLCREATECONTEXTATTRIBSARBPROC)getWGL("wglCreateContextAttribsARB");
+    wglSwapIntervalEXT         = (PFNWGLSWAPINTERVALEXTPROC)        getWGL("wglSwapIntervalEXT");
 
     wglMakeCurrent(nullptr, nullptr);
     wglDeleteContext(rc);
@@ -63,7 +71,13 @@ LRESULT CALLBACK Window::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp){
         case WM_DESTROY:
             return 0;
         case WM_SIZE:
-            if(self){ self->width_ = LOWORD(lp); self->height_ = HIWORD(lp); }
+            if(self){
+                self->width_ = LOWORD(lp); self->height_ = HIWORD(lp);
+                self->updateCursorClip();   // keep the clip rect tracking the client area
+            }
+            return 0;
+        case WM_MOVE:
+            if(self) self->updateCursorClip();
             return 0;
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN:
@@ -71,10 +85,13 @@ LRESULT CALLBACK Window::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp){
                 if(!((lp >> 30) & 1)) self->input.pressed[wp] = true;  // ignore auto-repeat
                 self->input.keys[wp] = true;
             }
+            // SYS keys must reach DefWindowProc or Alt+F4 / Alt+Space stop working.
+            if(msg == WM_SYSKEYDOWN) break;
             return 0;
         case WM_KEYUP:
         case WM_SYSKEYUP:
             if(self && wp < 256) self->input.keys[wp] = false;
+            if(msg == WM_SYSKEYUP) break;
             return 0;
         case WM_MOUSEWHEEL:
             if(self) self->input.wheel += (double)GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA;
@@ -84,10 +101,21 @@ LRESULT CALLBACK Window::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp){
         case WM_RBUTTONDOWN: if(self){ self->input.keys[VK_RBUTTON]=true; self->input.pressed[VK_RBUTTON]=true; } return 0;
         case WM_RBUTTONUP:   if(self) self->input.keys[VK_RBUTTON] = false; return 0;
         case WM_SETFOCUS:
-            if(self && self->captured_){ self->setCursorHidden(true); self->recenterCursor(); }
+            if(self && self->captured_){
+                self->setCursorHidden(true);
+                self->recenterCursor();
+                self->updateCursorClip();
+            }
             return 0;
         case WM_KILLFOCUS:
-            if(self) self->setCursorHidden(false);   // release cursor while away
+            if(self){
+                self->setCursorHidden(false);   // release cursor while away
+                ClipCursor(nullptr);
+                // Key-ups now go to whoever took focus, so anything held would
+                // stay latched forever (the classic Win32 stuck-key bug) — with
+                // W held, an Alt+Tab would fly the camera away unattended.
+                self->input.clearHeld();
+            }
             return 0;
     }
     return DefWindowProcA(hwnd, msg, wp, lp);
@@ -96,6 +124,11 @@ LRESULT CALLBACK Window::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp){
 bool Window::create(int width, int height, const char* title){
     width_ = width; height_ = height;
     HINSTANCE inst = GetModuleHandleA(nullptr);
+
+    // Opt out of DWM bitmap scaling on high-DPI displays (most modern laptops),
+    // which would render at a reduced size and stretch the frame to a blur.
+    // Vista+ API, so it also works on the supported Win7 SP1 target.
+    SetProcessDPIAware();
 
     if(!bootstrapWGL(inst)){
         std::fprintf(stderr, "[window] failed to bootstrap WGL extensions\n");
@@ -181,11 +214,27 @@ void Window::setCursorHidden(bool hide){
     ShowCursor(hide ? FALSE : TRUE);
 }
 
+// Confine the cursor to the client area while captured and focused, so fast
+// flicks or a wheel scroll near the edge can't drop clicks into another window
+// between the per-frame recenters. Cleared on focus loss / uncapture.
+void Window::updateCursorClip(){
+    if(captured_ && GetForegroundWindow() == hwnd_ && !IsIconic(hwnd_)){
+        RECT r; GetClientRect(hwnd_, &r);
+        POINT tl{ r.left, r.top }, br{ r.right, r.bottom };
+        ClientToScreen(hwnd_, &tl); ClientToScreen(hwnd_, &br);
+        RECT clip{ tl.x, tl.y, br.x, br.y };
+        ClipCursor(&clip);
+    } else {
+        ClipCursor(nullptr);
+    }
+}
+
 void Window::setCaptureMouse(bool capture){
     captured_ = capture;
     bool focused = (GetForegroundWindow() == hwnd_) && !IsIconic(hwnd_);
     setCursorHidden(capture && focused);
     if(capture && focused) recenterCursor();
+    updateCursorClip();
 }
 
 void Window::pollEvents(){
@@ -216,6 +265,7 @@ void Window::swapBuffers(){
 }
 
 void Window::destroy(){
+    ClipCursor(nullptr);
     if(hglrc_){ wglMakeCurrent(nullptr, nullptr); wglDeleteContext(hglrc_); hglrc_ = nullptr; }
     if(hdc_ && hwnd_){ ReleaseDC(hwnd_, hdc_); hdc_ = nullptr; }
     if(hwnd_){ DestroyWindow(hwnd_); hwnd_ = nullptr; }

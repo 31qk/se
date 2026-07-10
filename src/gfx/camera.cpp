@@ -1,5 +1,4 @@
 #include "gfx/camera.h"
-#include <windows.h>   // VK_* key codes
 #include <algorithm>
 #include <cmath>
 
@@ -49,9 +48,11 @@ void Camera::update(const InputState& in, double dt, double nearestSurfaceDist){
     if(in.keyDown('R') || in.keyDown(VK_SPACE))   move += up();
     if(in.keyDown('F') || in.keyDown(VK_CONTROL)) move -= up();
 
+    // Boost multiplies the throttle but must respect the same anti-tunnel cap,
+    // or Shift near a surface can step through the collision shell in one frame.
     double boost = in.keyDown(VK_SHIFT) ? 8.0 : 1.0;
     if(lengthSq(move) > 0.0){
-        move = normalize(move) * (speed * boost * dt);
+        move = normalize(move) * (std::min(speed * boost, maxSpeed) * dt);
         posRelRef += move;
     }
 }

@@ -65,7 +65,11 @@ struct vec3 {
     vec3() = default;
     vec3(float x_, float y_, float z_) : x(x_), y(y_), z(z_) {}
     explicit vec3(float s) : x(s), y(s), z(s) {}
-    vec3(const dvec3& d) : x((float)d.x), y((float)d.y), z((float)d.z) {}
+    // Explicit: narrowing f64 world coordinates to f32 destroys the precision
+    // this engine is built around, so every such cast must be visible at the
+    // call site (and should only ever be applied to small camera-relative
+    // offsets, never absolute positions).
+    explicit vec3(const dvec3& d) : x((float)d.x), y((float)d.y), z((float)d.z) {}
     vec3 operator+(const vec3& o) const { return {x+o.x, y+o.y, z+o.z}; }
     vec3 operator-(const vec3& o) const { return {x-o.x, y-o.y, z-o.z}; }
     vec3 operator*(float s) const { return {x*s, y*s, z*s}; }

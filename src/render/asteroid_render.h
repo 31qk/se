@@ -21,6 +21,10 @@ public:
     void render(const RenderContext& ctx, System* system, int activeStar,
                 const vec3& starRelCam, double simTime,
                 const vec3& sunColor, float brightness);
+    // Drop the cached point cloud. Must be called when the active GALAXY
+    // changes: the cache is keyed by star index, and the same index in a
+    // different galaxy is a different star (with different belts).
+    void invalidate(){ builtStar_ = -2; ranges_.clear(); }
     void destroy();
 
 private:

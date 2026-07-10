@@ -14,7 +14,7 @@
 //
 //   T(d) = T0 + Gamma*d          dry adiabat, depth d measured DOWN from 1 bar
 //   Gamma = g/cp                 lapse rate (~2 K/km on Jupiter)
-//   P(d) = P0 * (T/T0)^(g/(g-1)) hydrostatic + adiabat, closed form  (exp 3.5)
+//   P(d) = P0 * (T/T0)^(gamma/(gamma-1))   hydrostatic + adiabat  (exponent 3.5)
 //   rho  = P*mu/(R*T)            ideal gas, SATURATED toward ~1 g/cm^3 deep
 //                                (the ideal law over-predicts density ~8x in the
 //                                 metallic interior, where the real EOS stiffens)
@@ -71,7 +71,12 @@ struct GasProfile {
     double g0           = 0.0;  // surface gravity at the 1-bar level (m/s^2)
     double T0           = 0.0;  // cloud-top / 1-bar temperature (K)
     double lapse        = 0.0;  // dry adiabatic lapse rate Gamma = g0/cp (K/m)
-    double crushRadius  = 0.0;  // m from centre: hard floor (P >= kGG_PCrush)
+    double crushRadius  = 0.0;  // m from centre: hard collision floor. Nominally
+                                // the kGG_PCrush level, but clamped to a sane
+                                // fraction of the radius (gasProfile), so on very
+                                // high-gravity giants it sits DEEPER than 1.4 Mbar
+                                // (danger then escalates past Imminent before the
+                                // floor; never the reverse for generated bodies).
     double windBase     = 0.0;  // representative peak zonal-jet speed (m/s)
 };
 

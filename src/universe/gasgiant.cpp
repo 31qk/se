@@ -36,7 +36,7 @@ GasProfile gasProfile(const Body& b){
     // Crush depth: invert the adiabat for the depth at which P reaches kGG_PCrush.
     //   P/P0 = (T/T0)^3.5  and  T = T0 + lapse*d
     //   => d_crush = (T0/lapse) * ((P_crush/P0)^(2/7) - 1)
-    double ratio  = std::pow(kGG_PCrush / kGG_P0, kGG_ExpPT);   // ~63x temperature rise
+    double ratio  = std::pow(kGG_PCrush / kGG_P0, kGG_ExpPT);   // ~57x temperature rise
     double dCrush = (p.lapse > 0.0) ? (p.T0 / p.lapse) * (ratio - 1.0) : b.radius * 0.2;
     // Keep the descent shaft deep but bounded (procedural planets vary a lot).
     dCrush = clampd(dCrush, b.radius * 0.04, b.radius * 0.6);
