@@ -1,0 +1,43 @@
+# CI: run the headless core tests on Linux, cross-compile the full Windows
+# engine with MinGW-w64 (warnings are errors), and upload a fresh se.exe.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  tests:
+    name: Core tests (Linux g++)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run headless tests
+        run: ./test.sh
+
+  windows-build:
+    name: Windows engine (MinGW-w64 cross)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MinGW-w64
+        run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64
+      - name: Cross-compile se.exe (warnings are errors)
+        run: |
+          x86_64-w64-mingw32-g++ -std=c++20 -O2 -Wall -Wextra -Werror \
+            -Wno-cast-function-type -Isrc $(find src -name '*.cpp') -o se.exe \
+            -static -static-libgcc -static-libstdc++ -lopengl32 -lgdi32 -luser32
+      - name: Cross-compile and run tests under the Windows CRT (Wine)
+        run: |
+          sudo apt-get install -y wine64
+          x86_64-w64-mingw32-g++ -std=c++20 -O2 -Isrc tools/test_core.cpp \
+            src/scene/scenegraph.cpp src/universe/orbit.cpp src/universe/system.cpp \
+            src/universe/galaxy.cpp src/universe/star_octree.cpp src/universe/universe.cpp \
+            src/universe/gasgiant.cpp src/gfx/camera.cpp src/procedural/noise.cpp \
+            src/procedural/blackbody.cpp -static -o test_core.exe
+          wine ./test_core.exe
+      - name: Upload se.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: se-windows-x64
+          path: se.exe

@@ -1,0 +1,8 @@
+# Build artifacts — build from source with build.bat / build.sh (engine) and
+# test.bat / test.sh (headless tests). CI uploads a fresh se.exe on every push.
+*.exe
+*.o
+*.obj
+*.pdb
+test_core
+.build/
