@@ -76,7 +76,10 @@ tools/         test_core.cpp (headless precision/sim tests), diag_gl.cpp (GL pro
 - View is rotation-only; translation is the per-object camera-relative offset.
 - After `gl_Position = u_viewProj * vec4(camRel, 1.0)`, call
   `se_applyLogDepth(gl_Position, u_logDepthFC)`.
-- Geometry is drawn **double-sided** (no back-face culling) in this milestone.
+- Geometry is drawn **double-sided** (no back-face culling) in this milestone —
+  except the atmosphere shell, which rasterizes far faces only: its raymarch
+  covers the full camera→shell path per pixel, so double-sided drawing would
+  add the in-scatter twice (see `planet_render.cpp`).
 
 ## What works now
 

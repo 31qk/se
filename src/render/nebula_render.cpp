@@ -30,7 +30,14 @@ void main(){
     // camera (it then fills the view like the fog it represents) and fade it out
     // as the camera passes through, so entry/exit is smooth instead of a pop.
     float R = max(a_centerR.w, 1.0);
-    float through = clamp((cv.z + R) / (2.0 * R), 0.0, 1.0);   // 0 in front .. 1 fully behind
+    float through = clamp((cv.z + R) / (2.0 * R), 0.0, 1.0);
+    if(through >= 1.0){
+        // Fully passed: invisible, and the pinned plane would rasterize a
+        // full-screen quad per blob behind the camera. Collapse it instead.
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        v_uv = vec2(0.0); v_color = vec3(0.0); v_seed = 0.0;
+        return;
+    }   // 0 in front .. 1 fully behind
     pv.z = min(pv.z, -0.02 * R);
     vec4 clip = u_proj * vec4(pv, 1.0);
     se_applyLogDepth(clip, u_logDepthFC);

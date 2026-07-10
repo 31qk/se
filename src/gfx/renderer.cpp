@@ -191,7 +191,8 @@ void Renderer::render(const Camera& cam, const Universe& universe, bool showOrbi
             asteroid_.render(ctx, system, skipStarIndex, starRelCam, simTime,
                              ctx.sunColor, starBright);
             // 5) Sun lens flare OVER the whole system (after bodies + belts).
-            star_.renderFlare(ctx, starRelCam, system->star()->color, activeStarLum, sunVis);
+            star_.renderFlare(ctx, starRelCam, system->star()->radius,
+                              system->star()->color, activeStarLum, sunVis);
         }
     }
 

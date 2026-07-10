@@ -38,6 +38,14 @@ void main(){
     // passes behind, instead of letting the whole blob clip away in one frame.
     float R = max(a_centerR.w, 1.0);
     float through = clamp((cv.z + R) / (2.0 * R), 0.0, 1.0);
+    if(through >= 1.0){
+        // Fully passed: invisible, and the pinned plane would rasterize a
+        // full-screen quad per blob behind the camera. Collapse it instead.
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        v_uv = vec2(0.0); v_color = vec3(0.0); v_seed = 0.0;
+        v_params = vec3(1.0, 0.0, 0.0);
+        return;
+    }
     pv.z = min(pv.z, -0.02 * R);
     vec4 clip = u_proj * vec4(pv, 1.0);
     se_applyLogDepth(clip, u_logDepthFC);

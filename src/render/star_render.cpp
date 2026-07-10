@@ -196,32 +196,13 @@ void StarRenderer::render(const RenderContext& ctx, const vec3& relPos, double r
     double apparentPx = (dist > 1.0f && tanH > 0.0)
                       ? (radius / (double)dist) / tanH * (ctx.screenH * 0.5) : 1.0e9;
     float  sphereAlpha = (float)clampd((apparentPx - 30.0) / (120.0 - 30.0), 0.0, 1.0);
-    if(sphereAlpha > 0.01f){
-        glEnable(GL_DEPTH_TEST);
-        glDisable(GL_CULL_FACE);
-        bool blend = sphereAlpha < 0.999f;
-        // While translucent the disc must not write depth: it sits in front of
-        // the star centre, so its depth would z-kill the glow point behind it
-        // and the sun would visibly dim exactly during the disc's fade-in. Once
-        // opaque it writes depth again (the glow is fully covered by then, and
-        // bodies behind the sun must be occluded by the disc).
-        if(blend){
-            glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-            glDepthMask(GL_FALSE);
-        }
-        sphereProg_.use();
-        sphereProg_.set("u_viewProj", ctx.viewProj);
-        sphereProg_.set("u_relPos", relPos);
-        sphereProg_.set("u_radius", (float)radius);
-        sphereProg_.set("u_logDepthFC", ctx.logDepthFC);
-        sphereProg_.set("u_color", color);
-        sphereProg_.set("u_alpha", sphereAlpha);
-        sphere_.draw();
-        if(blend){ glDisable(GL_BLEND); glDepthMask(GL_TRUE); }
-    }
-
-    // Glow point (identical to a starfield star at this distance/luminosity).
+    // Glow point FIRST (identical to a starfield star at this distance /
+    // luminosity), so the fading-in disc below alpha-blends OVER it — a smooth
+    // crossfade. Drawing the glow after the disc instead would z-kill it against
+    // the disc's depth (the point sits at the star centre, behind the near
+    // surface) and the sun would visibly dim during the disc's fade-in.
     glEnable(GL_PROGRAM_POINT_SIZE);
+    glEnable(GL_DEPTH_TEST);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE);
     glDepthMask(GL_FALSE);
@@ -236,10 +217,28 @@ void StarRenderer::render(const RenderContext& ctx, const vec3& relPos, double r
     glBindVertexArray(0);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
+
+    // Disc second, ALWAYS writing depth (even while translucent): depth-tested
+    // passes drawn later (orbit lines, belt points) rely on the sun stamping
+    // depth so segments behind it stay hidden.
+    if(sphereAlpha > 0.01f){
+        glDisable(GL_CULL_FACE);
+        bool blend = sphereAlpha < 0.999f;
+        if(blend){ glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); }
+        sphereProg_.use();
+        sphereProg_.set("u_viewProj", ctx.viewProj);
+        sphereProg_.set("u_relPos", relPos);
+        sphereProg_.set("u_radius", (float)radius);
+        sphereProg_.set("u_logDepthFC", ctx.logDepthFC);
+        sphereProg_.set("u_color", color);
+        sphereProg_.set("u_alpha", sphereAlpha);
+        sphere_.draw();
+        if(blend) glDisable(GL_BLEND);
+    }
 }
 
-void StarRenderer::renderFlare(const RenderContext& ctx, const vec3& relPos, const vec3& color,
-                               float lum, float visibility){
+void StarRenderer::renderFlare(const RenderContext& ctx, const vec3& relPos, double radius,
+                               const vec3& color, float lum, float visibility){
     // Screen-space lens flare (core + chromatic ghosts), drawn OVER the scene.
     // Strength tracks the sun's apparent brightness (fades out as you leave the
     // system, handing off to the point glow) and the sun's visibility (dims as a
@@ -267,7 +266,12 @@ void StarRenderer::renderFlare(const RenderContext& ctx, const vec3& relPos, con
                 float scale   = (float)(1.0 + 0.9*(1.0 - ap));   // gently shrink the flare when far
                 // Sun's NDC depth (same log-depth formula as the scene) so a nearer
                 // planet OCCLUDES the flare instead of it bleeding through the limb.
-                float sunNDCz = (float)(std::log2(std::max(1e-6, 1.0 + (double)cw)) * ctx.logDepthFC - 1.0);
+                // Taken at the NEAR limb (centre depth minus radius): at the star
+                // centre's depth the star's own opaque disc — whose surface is
+                // nearer — would z-kill the flare core the moment the disc
+                // finishes fading in.
+                double wNear = std::max(1e-6, (double)cw - radius * 1.05);
+                float sunNDCz = (float)(std::log2(1.0 + wNear) * ctx.logDepthFC - 1.0);
                 sunNDCz = clampf(sunNDCz, -0.999f, 0.999f);
 
                 glEnable(GL_DEPTH_TEST);                 // tested (occluded by nearer geometry)...

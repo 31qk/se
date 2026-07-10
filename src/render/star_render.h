@@ -20,8 +20,10 @@ public:
     // Screen-space lens flare (core + chromatic ghosts), drawn OVER the scene —
     // call after all bodies. visibility: 0..1 fraction of the star not occluded
     // by other bodies, so the flare dims as a planet transits in front of it.
-    void renderFlare(const RenderContext& ctx, const vec3& relPos, const vec3& color,
-                     float lum, float visibility);
+    // radius: the star's radius (m) — the flare depth-tests at the NEAR limb so
+    // the star's own opaque disc can never z-kill its flare.
+    void renderFlare(const RenderContext& ctx, const vec3& relPos, double radius,
+                     const vec3& color, float lum, float visibility);
     void destroy();
 
 private:
